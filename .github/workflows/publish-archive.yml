@@ -1,0 +1,57 @@
+name: Publish 0854 ATLAS from archive
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '0854-Atlas-GitHub-Repo.zip'
+      - '.github/workflows/publish-archive.yml'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: atlas-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract and check static release
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import stat, zipfile
+          with zipfile.ZipFile('0854-Atlas-GitHub-Repo.zip') as z:
+              files = [i for i in z.infolist() if i.filename.startswith('site/')]
+              assert files, 'Missing static site directory'
+              for i in files:
+                  p = PurePosixPath(i.filename)
+                  assert not p.is_absolute() and '..' not in p.parts and '\\' not in i.filename
+                  assert not stat.S_ISLNK(i.external_attr >> 16)
+                  z.extract(i, 'release')
+          root = Path('release/site')
+          for name in ['index.html','styles.css','app.js','data.js','map-ui.js','v5-enhancements.js','v6-data.js','v6-enhancements.js','annual-records.csv','evidence.csv']:
+              assert (root/name).is_file(), name
+          (root/'.nojekyll').touch()
+          print('Static release validated')
+          PY
+          node --check release/site/app.js
+          node --check release/site/map-ui.js
+          node --check release/site/v5-enhancements.js
+          node --check release/site/v6-enhancements.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: release/site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
